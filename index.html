@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<title>Sınav Sayacı</title>
+<style>
+  :root {
+    --bg: #121212;
+    --text: #f5f5f5;
+    --muted: #aaa;
+    --muted-light: #666;
+    --dot-idle: #555;
+    --btn-bg: #2d2d2d;
+    --btn-hover: #444;
+    --btn-text: #fff;
+    --urgent: #ff5252;
+    --running-text: #ccc;
+    --input-bg: #222;
+    --input-text: #fff;
+  }
+
+  body.light {
+    --bg: #f8f9fa;
+    --text: #1a1a1a;
+    --muted: #555;
+    --muted-light: #888;
+    --dot-idle: #bbb;
+    --btn-bg: #e0e0e0;
+    --btn-hover: #ccc;
+    --btn-text: #1a1a1a;
+    --urgent: #d32f2f;
+    --running-text: #333;
+    --input-bg: #fff;
+    --input-text: #1a1a1a;
+  }
+
+  body {
+    margin: 0;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    background: var(--bg);
+    color: var(--text);
+    font-family: system-ui, sans-serif;
+    transition: background 0.25s, color 0.25s;
+  }
+
+  #display {
+    font-size: 16vw;
+    font-weight: 700;
+    user-select: none;
+    font-variant-numeric: tabular-nums;
+  }
+  .urgent { color: var(--urgent); }
+
+  /* Sol üst durum göstergesi */
+  #status-bar { position: fixed; top: 20px; left: 24px; display: flex; align-items: center; gap: 10px; font-size: 15px; color: var(--muted); user-select: none; }
+  #dot { width: 10px; height: 10px; border-radius: 50%; background: var(--dot-idle); }
+  .running #dot { background: #4caf50; animation: pulse 2s infinite; }
+  .running #status-text { color: var(--running-text); }
+  @keyframes pulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.35; transform: scale(0.85); }
+  }
+
+  #wake-status { position: fixed; top: 20px; right: 24px; font-size: 13px; color: var(--muted-light); user-select: none; }
+
+  .controls { position: fixed; bottom: 24px; display: flex; gap: 10px; opacity: 0.25; transition: opacity 0.2s; flex-wrap: wrap; justify-content: center; }
+  .controls:hover { opacity: 1; }
+  input, button { padding: 10px 16px; font-size: 16px; border-radius: 6px; border: none; }
+  input { background: var(--input-bg); color: var(--input-text); border: 1px solid var(--btn-bg); width: 70px; }
+  button { cursor: pointer; background: var(--btn-bg); color: var(--btn-text); min-width: 110px; transition: background 0.2s; }
+  button:hover { background: var(--btn-hover); }
+  #toggle-btn.active { background: #1b5e20; color: #fff; }
+  #theme-btn, #alarm-btn, #seconds-btn { min-width: auto; }
+  #alarm-btn.off { opacity: 0.6; }
+</style>
+</head>
+<body>
+  <div id="status-bar">
+    <div id="dot"></div>
+    <span id="status-text">Hazır (Durduruldu)</span>
+  </div>
+  <div id="wake-status"></div>
+
+  <div id="display">90 dk</div>
+
+  <div class="controls">
+    <input type="number" id="mins" value="90" min="1">
+    <button id="toggle-btn" onclick="toggleTimer()">▶ Başlat</button>
+    <button onclick="reset()">↺ Sıfırla</button>
+    <button id="seconds-btn" onclick="toggleSeconds()" title="Saniye gösterimini aç/kapat">⏱ Sadece Dakika</button>
+    <button id="alarm-btn" onclick="toggleAlarm()" title="Bitiş alarmını aç/kapat">🔔 Alarm Açık</button>
+    <button id="theme-btn" onclick="toggleTheme()" title="Tema değiştir">☀ Açık Mod</button>
+  </div>
+
+<script>
+  let remaining = 90 * 60, timer = null, wakeLock = null;
+  let alarmEnabled = localStorage.getItem('timer-alarm') !== 'off';
+  let showSeconds = localStorage.getItem('timer-seconds') === 'on';
+  let audioCtx = null;
+
+  const display = document.getElementById('display');
+  const statusBar = document.getElementById('status-bar');
+  const statusText = document.getElementById('status-text');
+  const toggleBtn = document.getElementById('toggle-btn');
+  const wakeStatus = document.getElementById('wake-status');
+  const themeBtn = document.getElementById('theme-btn');
+  const alarmBtn = document.getElementById('alarm-btn');
+  const secondsBtn = document.getElementById('seconds-btn');
+
+  // Kayıtlı tercihleri yükle
+  if (localStorage.getItem('timer-theme') === 'light') {
+    document.body.classList.add('light');
+    themeBtn.textContent = "🌙 Koyu Mod";
+  }
+
+  function updateAlarmBtn() {
+    alarmBtn.textContent = alarmEnabled ? "🔔 Alarm Açık" : "🔕 Alarm Kapalı";
+    alarmBtn.classList.toggle('off', !alarmEnabled);
+  }
+  updateAlarmBtn();
+
+  function updateSecondsBtn() {
+    secondsBtn.textContent = showSeconds ? "⏱ Saniye Açık" : "⏱ Sadece Dakika";
+  }
+  updateSecondsBtn();
+
+  function toggleSeconds() {
+    showSeconds = !showSeconds;
+    localStorage.setItem('timer-seconds', showSeconds ? 'on' : 'off');
+    updateSecondsBtn();
+    update();
+  }
+
+  function toggleAlarm() {
+    alarmEnabled = !alarmEnabled;
+    localStorage.setItem('timer-alarm', alarmEnabled ? 'on' : 'off');
+    updateAlarmBtn();
+  }
+
+  function playAlarm() {
+    if (!alarmEnabled) return;
+    try {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      const now = audioCtx.currentTime;
+      [0, 0.35, 0.7].forEach((offset) => {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(880, now + offset);
+        gain.gain.setValueAtTime(0.001, now + offset);
+        gain.gain.exponentialRampToValueAtTime(0.25, now + offset + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.25);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(now + offset);
+        osc.stop(now + offset + 0.26);
+      });
+    } catch (err) {
+      console.warn("Alarm çalınamadı:", err);
+    }
+  }
+
+  function toggleTheme() {
+    const isLight = document.body.classList.toggle('light');
+    themeBtn.textContent = isLight ? "🌙 Koyu Mod" : "☀ Açık Mod";
+    localStorage.setItem('timer-theme', isLight ? 'light' : 'dark');
+  }
+
+  async function requestWakeLock() {
+    if ('wakeLock' in navigator) {
+      try {
+        wakeLock = await navigator.wakeLock.request('screen');
+        wakeStatus.textContent = "Uyku modu engellendi";
+        wakeLock.addEventListener('release', () => { wakeStatus.textContent = ""; });
+      } catch (err) {
+        wakeStatus.textContent = "Wake Lock aktif edilemedi";
+      }
+    }
+  }
+
+  async function releaseWakeLock() {
+    if (wakeLock !== null) {
+      await wakeLock.release();
+      wakeLock = null;
+    }
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (timer !== null && document.visibilityState === 'visible') requestWakeLock();
+  });
+
+  function setUIState(isRunning, isFinished = false) {
+    if (isFinished) {
+      statusBar.classList.remove('running');
+      statusText.textContent = "Süre Bitti";
+      toggleBtn.textContent = "▶ Başlat";
+      toggleBtn.classList.remove('active');
+    } else if (isRunning) {
+      statusBar.classList.add('running');
+      statusText.textContent = "Sayaç Çalışıyor";
+      toggleBtn.textContent = "⏸ Duraklat";
+      toggleBtn.classList.add('active');
+    } else {
+      statusBar.classList.remove('running');
+      statusText.textContent = "Duraklatıldı";
+      toggleBtn.textContent = "▶ Devam Et";
+      toggleBtn.classList.remove('active');
+    }
+  }
+
+  function formatMMSS(sec) {
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
+
+  function update() {
+    if (remaining <= 0) {
+      display.textContent = "SÜRE BİTTİ";
+      display.classList.add('urgent');
+      clearInterval(timer);
+      timer = null;
+      releaseWakeLock();
+      setUIState(false, true);
+      playAlarm();
+      return;
+    }
+    if (showSeconds) {
+      display.textContent = formatMMSS(remaining);
+      display.classList.toggle('urgent', remaining <= 60);
+    } else if (remaining > 60) {
+      display.textContent = Math.ceil(remaining / 60) + " dk";
+      display.classList.remove('urgent');
+    } else {
+      display.textContent = remaining + " sn";
+      display.classList.add('urgent');
+    }
+  }
+
+  function toggleTimer() {
+    if (timer) {
+      clearInterval(timer);
+      timer = null;
+      releaseWakeLock();
+      setUIState(false);
+    } else {
+      if (remaining <= 0) reset();
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      requestWakeLock();
+      timer = setInterval(() => { remaining--; update(); }, 1000);
+      setUIState(true);
+    }
+  }
+
+  function reset() {
+    clearInterval(timer);
+    timer = null;
+    releaseWakeLock();
+    remaining = parseInt(document.getElementById('mins').value || 90) * 60;
+    update();
+    statusBar.classList.remove('running');
+    statusText.textContent = "Hazır (Durduruldu)";
+    toggleBtn.textContent = "▶ Başlat";
+    toggleBtn.classList.remove('active');
+  }
+
+  document.addEventListener('keydown', (e) => {
+    if (e.code === 'Space' && e.target.tagName !== 'INPUT') {
+      e.preventDefault();
+      toggleTimer();
+    }
+  });
+
+  // İlk açılışta kayıtlı görünüme göre ekranı güncelle
+  update();
+</script>
+</body>
+</html>
