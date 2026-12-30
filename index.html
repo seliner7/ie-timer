@@ -52,6 +52,10 @@
     font-weight: 700;
     user-select: none;
     font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  #display.has-hours {
+    font-size: 13vw;
   }
   .urgent { color: var(--urgent); }
 
@@ -88,7 +92,7 @@
   <div id="display">90 dk</div>
 
   <div class="controls">
-    <input type="number" id="mins" value="90" min="1">
+    <input type="number" id="mins" value="90" min="1" onchange="reset()">
     <button id="toggle-btn" onclick="toggleTimer()">▶ Başlat</button>
     <button onclick="reset()">↺ Sıfırla</button>
     <button id="seconds-btn" onclick="toggleSeconds()" title="Saniye gösterimini aç/kapat">⏱ Sadece Dakika</button>
@@ -213,9 +217,13 @@
     }
   }
 
-  function formatMMSS(sec) {
-    const m = Math.floor(sec / 60);
+  function formatTime(sec) {
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
     const s = sec % 60;
+    if (h > 0) {
+      return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    }
     return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   }
 
@@ -223,6 +231,7 @@
     if (remaining <= 0) {
       display.textContent = "SÜRE BİTTİ";
       display.classList.add('urgent');
+      display.classList.remove('has-hours');
       clearInterval(timer);
       timer = null;
       releaseWakeLock();
@@ -231,14 +240,16 @@
       return;
     }
     if (showSeconds) {
-      display.textContent = formatMMSS(remaining);
+      display.textContent = formatTime(remaining);
+      display.classList.toggle('has-hours', remaining >= 3600);
       display.classList.toggle('urgent', remaining <= 60);
     } else if (remaining > 60) {
       display.textContent = Math.ceil(remaining / 60) + " dk";
-      display.classList.remove('urgent');
+      display.classList.remove('urgent', 'has-hours');
     } else {
       display.textContent = remaining + " sn";
       display.classList.add('urgent');
+      display.classList.remove('has-hours');
     }
   }
 
